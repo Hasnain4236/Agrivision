@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AgriVision — Your Farming Companion</title>
+    <meta name="description" content="Free AI-powered crop disease scanner and soil analysis for farmers worldwide.">
+    <meta name="theme-color" content="#16a34a">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+
+<!-- ========== SIDEBAR ========== -->
+<aside class="sidebar" id="sidebar">
+    <div class="sidebar-brand">
+        <div class="brand-icon"><i class="fas fa-seedling"></i></div>
+        <div class="brand-text">
+            <span class="brand-name">AgriVision</span>
+            <span class="brand-tag">Your Farming Companion 🌾</span>
+        </div>
+    </div>
+    <nav class="sidebar-nav">
+        <a href="#" class="nav-item active" data-page="home"><i class="fas fa-home"></i><span>Home</span></a>
+        <a href="#" class="nav-item" data-page="scanner"><i class="fas fa-camera"></i><span>Scan My Crop</span></a>
+        <a href="#" class="nav-item" data-page="assistant"><i class="fas fa-comments"></i><span>Ask AI Helper</span></a>
+        <a href="#" class="nav-item" data-page="soil"><i class="fas fa-globe-americas"></i><span>Soil Map</span></a>
+        <a href="#" class="nav-item" data-page="diseases"><i class="fas fa-book-medical"></i><span>Disease Guide</span></a>
+        <a href="#" class="nav-item" data-page="history"><i class="fas fa-clock-rotate-left"></i><span>My Scans</span></a>
+        <div class="nav-divider"></div>
+        <a href="#" class="nav-item" data-page="settings"><i class="fas fa-cog"></i><span>Settings</span></a>
+        <a href="#" class="nav-item" data-page="about"><i class="fas fa-heart"></i><span>About</span></a>
+    </nav>
+    <div class="sidebar-footer">
+        <div class="api-status-bar" id="apiStatus">
+            <span class="status-dot offline" id="statusDot"></span>
+            <span class="status-text" id="statusText">Checking...</span>
+        </div>
+    </div>
+</aside>
+
+<!-- ========== MOBILE TOP BAR ========== -->
+<header class="topbar" id="topbar">
+    <button class="menu-toggle" id="menuToggle"><i class="fas fa-bars"></i></button>
+    <div class="topbar-brand"><i class="fas fa-seedling"></i> AgriVision</div>
+    <div class="topbar-status"><span class="status-dot offline" id="statusDotMobile"></span></div>
+</header>
+
+<!-- ========== MAIN CONTENT ========== -->
+<main class="main-content" id="mainContent">
+
+    <!-- HOME -->
+    <section class="page active" id="page-home">
+        <div class="page-inner">
+            <div class="dashboard-hero">
+                <div class="hero-text">
+                    <h1>Welcome, Farmer! <span class="wave">👋</span></h1>
+                    <p>Your crops are precious. Let's keep them healthy together! Take a photo of any sick leaf — I'll tell you what's wrong and how to fix it.</p>
+                    <div class="hero-actions">
+                        <button class="btn btn-lg btn-primary" id="heroScanBtn"><i class="fas fa-camera"></i> Scan My Crop</button>
+                        <button class="btn btn-lg btn-accent" id="heroAskBtn"><i class="fas fa-comments"></i> Ask AI Helper</button>
+                        <button class="btn btn-lg btn-outline" id="heroSoilBtn"><i class="fas fa-globe-americas"></i> Check My Soil</button>
+                    </div>
+                </div>
+                <div class="hero-illustration">
+                    <div class="hero-visual"><div class="hero-leaf"><i class="fas fa-leaf"></i></div><div class="hero-circle"></div></div>
+                </div>
+            </div>
+            <div class="stats-row">
+                <div class="stat-card"><div class="stat-icon si-green"><i class="fas fa-disease"></i></div><div class="stat-info"><span class="stat-value" id="statClasses">38</span><span class="stat-label">Diseases I Can Spot</span></div></div>
+                <div class="stat-card"><div class="stat-icon si-blue"><i class="fas fa-seedling"></i></div><div class="stat-info"><span class="stat-value">14</span><span class="stat-label">Crops I Know</span></div></div>
+                <div class="stat-card"><div class="stat-icon si-amber"><i class="fas fa-bolt"></i></div><div class="stat-info"><span class="stat-value">&lt;1s</span><span class="stat-label">Result Time</span></div></div>
+                <div class="stat-card"><div class="stat-icon si-red"><i class="fas fa-history"></i></div><div class="stat-info"><span class="stat-value" id="statScans">0</span><span class="stat-label">Your Scans</span></div></div>
+            </div>
+            <div class="section-card">
+                <h2 class="section-title"><i class="fas fa-wheat-awn"></i> Crops I Can Help With</h2>
+                <div class="crops-grid">
+                    <div class="crop-item"><span class="crop-emoji">🍎</span><span>Apple</span></div>
+                    <div class="crop-item"><span class="crop-emoji">🫐</span><span>Blueberry</span></div>
+                    <div class="crop-item"><span class="crop-emoji">🍒</span><span>Cherry</span></div>
+                    <div class="crop-item"><span class="crop-emoji">🌽</span><span>Corn</span></div>
+                    <div class="crop-item"><span class="crop-emoji">🍇</span><span>Grape</span></div>
+                    <div class="crop-item"><span class="crop-emoji">🍊</span><span>Orange</span></div>
+                    <div class="crop-item"><span class="crop-emoji">🍑</span><span>Peach</span></div>
+                    <div class="crop-item"><span class="crop-emoji">🫑</span><span>Pepper</span></div>
+                    <div class="crop-item"><span class="crop-emoji">🥔</span><span>Potato</span></div>
+                    <div class="crop-item"><span class="crop-emoji">🫐</span><span>Raspberry</span></div>
+                    <div class="crop-item"><span class="crop-emoji">🫘</span><span>Soybean</span></div>
+                    <div class="crop-item"><span class="crop-emoji">🎃</span><span>Squash</span></div>
+                    <div class="crop-item"><span class="crop-emoji">🍓</span><span>Strawberry</span></div>
+                    <div class="crop-item"><span class="crop-emoji">🍅</span><span>Tomato</span></div>
+                </div>
+            </div>
+            <div class="section-card">
+                <h2 class="section-title"><i class="fas fa-route"></i> How It Works — It's Easy!</h2>
+                <div class="steps-row">
+                    <div class="step"><div class="step-num">1</div><h3>📸 Take a Photo</h3><p>Point your phone at the sick leaf and snap a picture.</p></div>
+                    <div class="step-arrow"><i class="fas fa-arrow-right"></i></div>
+                    <div class="step"><div class="step-num">2</div><h3>🤖 I Analyze It</h3><p>My AI brain checks the image in less than 1 second.</p></div>
+                    <div class="step-arrow"><i class="fas fa-arrow-right"></i></div>
+                    <div class="step"><div class="step-num">3</div><h3>💊 Get Medicine</h3><p>I tell you exactly which medicine and fertilizer to use.</p></div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- SCANNER -->
+    <section class="page" id="page-scanner">
+        <div class="page-inner">
+            <div class="page-header">
+                <h1><i class="fas fa-camera"></i> Scan My Crop</h1>
+                <p>Take a photo of your plant leaf. I'll find the problem and tell you how to fix it!</p>
+            </div>
+            <div class="scanner-layout">
+                <div class="scanner-upload-card">
+                    <div class="upload-zone" id="uploadZone">
+                        <input type="file" id="imageInput" accept="image/*" capture="environment" hidden>
+                        <div class="upload-placeholder" id="uploadPlaceholder">
+                            <div class="upload-icon-ring"><i class="fas fa-cloud-upload-alt"></i></div>
+                            <h3>Drop a leaf photo here</h3>
+                            <p>or tap to take a photo</p>
+                            <span class="upload-hint">JPG, PNG • Max 10 MB</span>
+                        </div>
+                        <img id="previewImage" class="preview-image hidden" alt="Plant preview">
+                    </div>
+                    <div class="scanner-actions">
+                        <button class="btn btn-outline btn-icon" id="selectImageBtn"><i class="fas fa-folder-open"></i> Browse</button>
+                        <button class="btn btn-outline btn-icon" id="cameraBtn"><i class="fas fa-camera"></i> Camera</button>
+                        <button class="btn btn-primary btn-icon btn-grow" id="analyzeBtn" disabled><i class="fas fa-microscope"></i> Check My Plant</button>
+                    </div>
+                    <div class="gps-row">
+                        <label class="toggle-wrap"><input type="checkbox" id="useGPS" checked><span class="toggle-track"><span class="toggle-thumb"></span></span></label>
+                        <div class="gps-label"><span>📍 Use my location for soil advice</span><span class="gps-coords" id="gpsInfo"></span></div>
+                    </div>
+                </div>
+                <div class="scanner-results-card">
+                    <div class="results-header">
+                        <h2><i class="fas fa-clipboard-check"></i> Results</h2>
+                        <div style="display:flex;gap:6px;">
+                            <button class="btn btn-sm btn-ghost" id="speakResultsBtn" style="display:none" title="Read aloud"><i class="fas fa-volume-up"></i></button>
+                            <button class="btn btn-sm btn-ghost" id="clearResultsBtn" style="display:none"><i class="fas fa-trash-alt"></i></button>
+                        </div>
+                    </div>
+                    <div id="resultsArea" class="results-area">
+                        <div class="empty-state"><div class="empty-icon"><i class="fas fa-stethoscope"></i></div><h3>No scan yet</h3><p>Take a photo and tap <strong>Check My Plant</strong>.</p></div>
+                    </div>
+                    <div id="aiExplanation" class="ai-explanation-box hidden">
+                        <div class="ai-explanation-header"><span>🤖 What This Means For You</span><button class="btn btn-sm btn-ghost" id="speakExplanationBtn" title="Read aloud"><i class="fas fa-volume-up"></i></button></div>
+                        <div id="aiExplanationText" class="ai-explanation-text"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- AI ASSISTANT -->
+    <section class="page" id="page-assistant">
+        <div class="page-inner page-inner-chat">
+            <div class="page-header">
+                <h1><i class="fas fa-comments"></i> Ask AI Helper</h1>
+                <p>Ask me anything about crops, diseases, fertilizer, soil, or planting. I speak your language! 🌍</p>
+            </div>
+            <div class="chat-container">
+                <div class="chat-messages" id="chatMessages">
+                    <div class="chat-bubble assistant">
+                        <div class="chat-avatar">🌱</div>
+                        <div class="chat-content">
+                            <p>Hello, Farmer! I'm your AgriVision AI helper. 👋</p>
+                            <p>Ask me anything about farming — diseases, fertilizers, planting tips, soil problems, or even market advice.</p>
+                            <p>Try: <em>"My tomato leaves have brown spots, what should I do?"</em></p>
+                        </div>
+                    </div>
+                </div>
+                <div class="chat-input-bar">
+                    <button class="btn btn-circle btn-voice" id="voiceInputBtn" title="Speak to me"><i class="fas fa-microphone"></i></button>
+                    <input type="text" id="chatInput" class="chat-input" placeholder="Type or tap mic to speak..." autocomplete="off">
+                    <button class="btn btn-circle btn-primary" id="chatSendBtn" title="Send"><i class="fas fa-paper-plane"></i></button>
+                </div>
+                <div class="chat-voice-indicator hidden" id="voiceIndicator">
+                    <div class="voice-pulse"></div>
+                    <span>Listening... speak now</span>
+                    <button class="btn btn-sm btn-ghost" id="voiceStopBtn"><i class="fas fa-stop"></i> Stop</button>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- SOIL -->
+    <section class="page" id="page-soil">
+        <div class="page-inner">
+            <div class="page-header">
+                <h1><i class="fas fa-globe-americas"></i> My Soil Map</h1>
+                <p>Tap your farm on the map. I'll show you soil health and what grows best there.</p>
+            </div>
+            <div class="soil-layout">
+                <div class="soil-map-wrap">
+                    <div id="soilMap" class="soil-map"></div>
+                    <div class="map-controls">
+                        <div class="map-coord-bar">
+                            <div class="coord-field"><label>Lat</label><input type="number" id="soilLat" value="30.157" step="0.001" min="-90" max="90"></div>
+                            <div class="coord-field"><label>Lon</label><input type="number" id="soilLon" value="71.524" step="0.001" min="-180" max="180"></div>
+                            <button class="btn btn-primary btn-sm" id="soilQueryBtn"><i class="fas fa-search"></i> Check Soil</button>
+                            <button class="btn btn-ghost btn-sm" id="useMyLocationBtn" title="My location"><i class="fas fa-crosshairs"></i></button>
+                        </div>
+                        <div class="quick-places">
+                            <button class="place-chip" data-lat="30.157" data-lon="71.524">🇵🇰 Punjab</button>
+                            <button class="place-chip" data-lat="28.613" data-lon="77.209">🇮🇳 Delhi</button>
+                            <button class="place-chip" data-lat="41.902" data-lon="-87.687">🇺🇸 Illinois</button>
+                            <button class="place-chip" data-lat="-23.550" data-lon="-46.633">🇧🇷 São Paulo</button>
+                            <button class="place-chip" data-lat="36.204" data-lon="138.252">🇯🇵 Japan</button>
+                            <button class="place-chip" data-lat="0.347" data-lon="32.582">🇺🇬 Uganda</button>
+                        </div>
+                    </div>
+                </div>
+                <div class="soil-results-panel" id="soilResultsPanel">
+                    <div id="soilResults" class="soil-results">
+                        <div class="empty-state"><div class="empty-icon"><i class="fas fa-mountain-sun"></i></div><h3>Pick a spot</h3><p>Tap your farm location to check the soil.</p></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- DISEASE LIBRARY -->
+    <section class="page" id="page-diseases">
+        <div class="page-inner">
+            <div class="page-header">
+                <h1><i class="fas fa-book-medical"></i> Disease Guide</h1>
+                <p>Learn about all 38 diseases I can detect. Tap any card to see treatments.</p>
+            </div>
+            <div class="library-toolbar">
+                <div class="search-box"><i class="fas fa-search"></i><input type="text" id="diseaseSearch" placeholder="Search diseases or crops..."></div>
+                <div class="filter-chips" id="cropFilters"><button class="filter-chip active" data-crop="all">All</button></div>
+            </div>
+            <div class="disease-grid" id="diseaseGrid"></div>
+        </div>
+    </section>
+
+    <!-- HISTORY -->
+    <section class="page" id="page-history">
+        <div class="page-inner">
+            <div class="page-header">
+                <h1><i class="fas fa-clock-rotate-left"></i> My Scans</h1>
+                <p>Your past scans are saved here on your phone. Private to you only.</p>
+            </div>
+            <div id="historyList" class="history-list">
+                <div class="empty-state"><div class="empty-icon"><i class="fas fa-inbox"></i></div><h3>No scans yet</h3><p>Go to <strong>Scan My Crop</strong> to start!</p></div>
+            </div>
+        </div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section class="page" id="page-settings">
+        <div class="page-inner">
+            <div class="page-header"><h1><i class="fas fa-cog"></i> Settings</h1><p>Adjust the app to your needs.</p></div>
+            <div class="settings-grid">
+                <div class="setting-card"><div class="setting-header"><i class="fas fa-server"></i><div><h3>Server Address</h3><p>Where the AI brain lives</p></div></div><input type="text" id="apiUrlInput" class="setting-input" value="http://localhost:8000"><button class="btn btn-sm btn-outline" id="saveApiUrlBtn"><i class="fas fa-save"></i> Save & Test</button></div>
+                <div class="setting-card"><div class="setting-header"><i class="fas fa-sliders-h"></i><div><h3>Detection Sensitivity</h3><p>How sure the AI needs to be</p></div></div><div class="range-wrap"><input type="range" id="confThreshold" min="10" max="90" value="25"><span class="range-value" id="confValue">25%</span></div></div>
+                <div class="setting-card"><div class="setting-header"><i class="fas fa-language"></i><div><h3>Language</h3><p>For AI responses and voice</p></div></div><select class="setting-select" id="langSelect"><option value="en" selected>English</option><option value="ur">اردو (Urdu)</option><option value="hi">हिन्दी (Hindi)</option><option value="pt">Português</option><option value="es">Español</option><option value="ar">العربية (Arabic)</option><option value="fr">Français</option><option value="zh">中文 (Chinese)</option></select></div>
+                <div class="setting-card"><div class="setting-header"><i class="fas fa-volume-up"></i><div><h3>Auto Read Aloud</h3><p>Speak results when scan is done</p></div></div><label class="toggle-wrap"><input type="checkbox" id="autoSpeak"><span class="toggle-track"><span class="toggle-thumb"></span></span></label></div>
+                <div class="setting-card"><div class="setting-header"><i class="fas fa-trash-can"></i><div><h3>Clear My Data</h3><p>Delete scan history</p></div></div><button class="btn btn-sm btn-danger" id="clearAllDataBtn"><i class="fas fa-trash"></i> Clear Everything</button></div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ABOUT (Farmer-Friendly) -->
+    <section class="page" id="page-about">
+        <div class="page-inner">
+            <div class="page-header"><h1>❤️ About AgriVision</h1><p>Made with love for farmers everywhere.</p></div>
+            <div class="about-hero-card">
+                <div class="about-hero-emoji">🌾</div>
+                <h2>We Built This For You</h2>
+                <p>AgriVision is a <strong>free tool</strong> that helps farmers protect their crops. Just take a photo of a sick plant — our AI tells you what's wrong and which medicine to use. No forms. No fees. Just help when you need it.</p>
+            </div>
+            <div class="about-features-simple">
+                <div class="about-feature"><div class="about-feature-icon">📸</div><h3>Snap & Know</h3><p>Photo → instant disease diagnosis in under 1 second.</p></div>
+                <div class="about-feature"><div class="about-feature-icon">💬</div><h3>Talk to Me</h3><p>Ask anything about farming — type or use your voice. I speak your language!</p></div>
+                <div class="about-feature"><div class="about-feature-icon">🌍</div><h3>Soil Check</h3><p>Tap your farm on the map — see soil health and best crops.</p></div>
+                <div class="about-feature"><div class="about-feature-icon">💊</div><h3>Get Treatment</h3><p>Exact medicine and fertilizer recommendations. Simple and clear.</p></div>
+                <div class="about-feature"><div class="about-feature-icon">🔒</div><h3>Your Privacy</h3><p>Photos stay on your phone. We don't save or share anything.</p></div>
+                <div class="about-feature"><div class="about-feature-icon">🆓</div><h3>Always Free</h3><p>No costs. No ads. A gift to the farming community.</p></div>
+            </div>
+            <div class="about-coverage-card"><h3>🌱 I Can Help With</h3><p><strong>14 crops</strong> and <strong>38 diseases</strong> — Apple, Corn, Grape, Orange, Peach, Pepper, Potato, Strawberry, Tomato, and more. Always learning new ones!</p></div>
+            <div class="about-footer-note"><p>🤲 Built for the welfare of farmers worldwide.</p><p class="about-version">AgriVision v2.0 • Powered by YOLOv11 AI + Gemini</p></div>
+        </div>
+    </section>
+
+</main>
+
+<!-- LOADING OVERLAY -->
+<div id="loadingOverlay" class="loading-overlay hidden"><div class="loading-content"><div class="spinner"></div><p id="loadingText">Analyzing...</p></div></div>
+<!-- DISEASE MODAL -->
+<div class="modal-backdrop hidden" id="diseaseModal"><div class="modal-card"><button class="modal-close" id="modalClose"><i class="fas fa-times"></i></button><div id="modalBody"></div></div></div>
+<!-- MOBILE SIDEBAR OVERLAY -->
+<div class="sidebar-overlay hidden" id="sidebarOverlay"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

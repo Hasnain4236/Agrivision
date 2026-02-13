@@ -1,0 +1,40 @@
+# Version control
+.git
+.gitignore
+
+# Python
+__pycache__
+*.pyc
+*.pyo
+venv/
+.venv/
+*.egg-info/
+
+# Testing & coverage
+tests/
+htmlcov/
+.coverage
+.pytest_cache/
+pytest.ini
+setup.cfg
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Documentation
+docs/
+*.md
+!README.md
+
+# Logs (will be created at runtime)
+logs/
+
+# Data (mounted as volume in production)
+# data/raw/
+
+# OS files
+.DS_Store
+Thumbs.db
