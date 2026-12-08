@@ -3,16 +3,19 @@ AgriVision - API Integration Tests
 ====================================
 Tests all FastAPI endpoints using TestClient.
 """
-import sys
 import io
+import sys
 from pathlib import Path
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock, patch
+
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 from fastapi.testclient import TestClient
+
 from api.main import app
+
 
 # Shared helper: create a minimal PNG image buffer
 def _make_png(width=100, height=100, color='green'):
@@ -30,44 +33,44 @@ def client():
 
 
 class TestRootEndpoint:
-    """Tests for the root / endpoint."""
+    """Tests for the / (web app) and /api (JSON overview) endpoints."""
     
     def test_root_returns_200(self, client):
         response = client.get("/")
         assert response.status_code == 200
     
     def test_root_has_name(self, client):
-        response = client.get("/")
+        response = client.get("/api")
         data = response.json()
         assert 'name' in data
         assert 'AgriVision' in data['name']
     
     def test_root_has_endpoints(self, client):
-        response = client.get("/")
+        response = client.get("/api")
         data = response.json()
         assert 'endpoints' in data
         assert 'detect' in data['endpoints']
         assert 'soil' in data['endpoints']
 
     def test_root_has_version(self, client):
-        response = client.get("/")
+        response = client.get("/api")
         data = response.json()
         assert 'version' in data
 
     def test_root_has_documentation_link(self, client):
-        response = client.get("/")
+        response = client.get("/api")
         data = response.json()
         assert 'documentation' in data
         assert data['documentation'] == '/docs'
 
     def test_root_has_message(self, client):
-        response = client.get("/")
+        response = client.get("/api")
         data = response.json()
         assert 'message' in data
         assert 'AgriVision' in data['message']
 
     def test_root_endpoints_include_all(self, client):
-        response = client.get("/")
+        response = client.get("/api")
         data = response.json()
         endpoints = data['endpoints']
         assert 'detect' in endpoints
@@ -794,10 +797,33 @@ class TestGetYoloModel:
 
             # tmp_path has no runs/agri_vision_v1/weights/best.pt
             with patch.dict('sys.modules', {'ultralytics': mock_ultralytics}), \
-                 patch('api.routes.MODELS_DIR', tmp_path):
+                 patch('api.routes.MODELS_DIR', tmp_path), \
+                 patch('api.routes.TRAINED_MODEL_PATH', tmp_path / "missing.pt"):
                 model = routes_module.get_yolo_model()
                 mock_yolo_cls.assert_called_once_with("yolo11n.pt")
                 assert model is not None
+        finally:
+            routes_module._yolo_model = original
+
+    def test_get_yolo_model_uses_repo_model(self, tmp_path):
+        """A fresh clone has no models/ dir: the committed Yolo_model/best.pt must be used."""
+        import api.routes as routes_module
+        original = routes_module._yolo_model
+        try:
+            routes_module._yolo_model = None
+            repo_model = tmp_path / "Yolo_model" / "best.pt"
+            repo_model.parent.mkdir()
+            repo_model.touch()
+
+            mock_yolo_cls = MagicMock()
+            mock_ultralytics = MagicMock()
+            mock_ultralytics.YOLO = mock_yolo_cls
+
+            with patch.dict('sys.modules', {'ultralytics': mock_ultralytics}), \
+                 patch('api.routes.MODELS_DIR', tmp_path / "models"), \
+                 patch('api.routes.TRAINED_MODEL_PATH', repo_model):
+                routes_module.get_yolo_model()
+                mock_yolo_cls.assert_called_once_with(str(repo_model))
         finally:
             routes_module._yolo_model = original
 
@@ -808,7 +834,9 @@ class TestGetYoloModel:
         try:
             routes_module._yolo_model = None
 
-            with patch.dict('sys.modules', {'ultralytics': None}):
+            # No Ultralytics and no ONNX export available -> loading must fail loudly.
+            with patch.dict('sys.modules', {'ultralytics': None}), \
+                 patch('api.routes.TRAINED_ONNX_PATH', Path("/nonexistent/best.onnx")):
                 with pytest.raises(Exception):
                     routes_module.get_yolo_model()
         finally:
@@ -848,7 +876,7 @@ class TestLifespan:
 
     async def test_lifespan_runs(self):
         """Test that the lifespan context manager runs without error."""
-        from api.main import lifespan, app
+        from api.main import app, lifespan
         async with lifespan(app):
             # If we get here, startup logs ran successfully
             pass
@@ -856,7 +884,88 @@ class TestLifespan:
 
     async def test_lifespan_yields(self):
         """Test that lifespan yields control (startup -> yield -> shutdown)."""
-        from api.main import lifespan, app
+        from api.main import app, lifespan
         async with lifespan(app) as result:
             # lifespan should yield (result is None for this simple lifespan)
             assert result is None
+
+
+class TestSoilDoesNotBlockScan:
+    """A slow SoilGrids must not hold up the diagnosis."""
+
+    def test_slow_soil_is_skipped_after_cap(self, client):
+        import time as _time
+        mock_box = MagicMock()
+        mock_box.cls = [MagicMock()]
+        mock_box.cls[0].__int__ = lambda s: 0
+        mock_box.conf = [MagicMock()]
+        mock_box.conf[0].__float__ = lambda s: 0.9
+        mock_box.xyxy = [MagicMock()]
+        mock_box.xyxy[0].tolist.return_value = [0.0, 0.0, 10.0, 10.0]
+        mock_result = MagicMock()
+        mock_result.boxes = [mock_box]
+        mock_model = MagicMock(return_value=[mock_result])
+
+        mock_geo = MagicMock()
+        mock_geo.get_soil_data.side_effect = lambda lat, lon: _time.sleep(2) or {}
+
+        with patch('api.routes.get_yolo_model', return_value=mock_model), \
+             patch('api.routes.get_geo_engine', return_value=mock_geo), \
+             patch('api.routes.SOIL_ADVICE_WAIT_SECONDS', 0.2):
+            response = client.post(
+                "/api/v1/detect-and-recommend?latitude=30.0&longitude=70.0",
+                files={"image": ("test.png", _make_png(), "image/png")},
+            )
+        assert response.status_code == 200
+        assert response.json()['recommendations'][0]['soil_specific_advice'] is None
+        # Server-side time (TestClient itself waits for leftover worker threads on teardown).
+        assert float(response.headers["X-Process-Time"].rstrip("ms")) < 1500
+
+
+class TestLLMProviderSelection:
+    """OpenRouter when a key is set, else local Ollama, else a clear 'not configured' reply."""
+
+    def _reset(self, llm):
+        llm._status_cache = None
+
+    def test_status_not_configured(self, monkeypatch):
+        import api.llm_service as llm
+        self._reset(llm)
+        monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+        with patch.object(llm, '_ollama_has_model', return_value=False):
+            assert llm.llm_status() == "not_configured"
+
+    def test_status_prefers_openrouter_then_ollama(self, monkeypatch):
+        import api.llm_service as llm
+        self._reset(llm)
+        monkeypatch.setenv("OPENROUTER_API_KEY", "x")
+        assert llm.llm_status() == "openrouter"
+        self._reset(llm)
+        monkeypatch.delenv("OPENROUTER_API_KEY")
+        with patch.object(llm, '_ollama_has_model', return_value=True):
+            assert llm.llm_status() == "ollama"
+        self._reset(llm)
+
+    def test_falls_back_to_ollama_when_openrouter_fails(self, monkeypatch):
+        import api.llm_service as llm
+        monkeypatch.setenv("OPENROUTER_API_KEY", "x")
+        with patch.object(llm, '_call_with_fallback', return_value=""), \
+             patch.object(llm, '_call_ollama', return_value="local answer") as local:
+            assert llm._call_llm([{"role": "user", "content": "hi"}]) == "local answer"
+            local.assert_called_once()
+
+    def test_chat_explains_missing_setup(self, client, monkeypatch):
+        import api.llm_service as llm
+        self._reset(llm)
+        monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+        with patch.object(llm, '_ollama_has_model', return_value=False), \
+             patch.object(llm, '_call_ollama', return_value=""):
+            response = client.post("/api/v1/chat", json={"message": "hi"})
+        self._reset(llm)
+        assert response.status_code == 200
+        assert "isn't set up" in response.json()['reply']
+
+    def test_health_reports_ai_helper(self, client):
+        with patch('api.llm_service.llm_status', return_value="ollama"):
+            data = client.get("/api/v1/health").json()
+        assert data['services']['ai_helper'] == "ollama"

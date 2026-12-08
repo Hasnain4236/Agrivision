@@ -38,3 +38,21 @@ logs/
 # OS files
 .DS_Store
 Thumbs.db
+
+# Secrets: pass at run time (--env-file / compose env_file), never bake into the image
+.env
+
+# Not needed to serve the app (keeps the build context small)
+mobile/
+datasets/
+runs/
+scripts/
+*.npy
+yolo11n.pt
+training_log.txt
+kaggle_train_notebook.py
+train.py
+repack_plantdoc.py
+data/
+models/
+frontend/*.bak

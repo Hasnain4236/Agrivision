@@ -2,18 +2,25 @@
 AgriVision - Utility Helpers
 Common functions used across the project.
 """
+import os
 import time
 from pathlib import Path
+
 from loguru import logger
 
-# Configure loguru
-logger.add(
-    "logs/agrivision_{time}.log",
-    rotation="10 MB",
-    retention="30 days",
-    level="INFO",
-    format="{time:YYYY-MM-DD HH:mm:ss} | {level} | {module}:{function}:{line} | {message}"
-)
+# Log to files too, except on serverless hosts: their project dir is read-only (creating
+# logs/ crashed the app at import) and their stderr already goes to the platform's logs.
+if not (os.getenv("VERCEL") or os.getenv("AWS_LAMBDA_FUNCTION_NAME")):
+    try:
+        logger.add(
+            "logs/agrivision_{time}.log",
+            rotation="10 MB",
+            retention="30 days",
+            level="INFO",
+            format="{time:YYYY-MM-DD HH:mm:ss} | {level} | {module}:{function}:{line} | {message}"
+        )
+    except OSError as e:
+        logger.warning(f"File logging disabled: {e}")
 
 
 def timer(func):

@@ -3,9 +3,9 @@ AgriVision - Pydantic Schemas
 ==============================
 Request/Response models for the API.
 """
-from pydantic import BaseModel, Field
-from typing import Optional
 from enum import Enum
+
+from pydantic import BaseModel, Field
 
 
 # ============================================
@@ -64,7 +64,7 @@ class SoilHealthScore(BaseModel):
 
 class SoilClassification(BaseModel):
     texture: str
-    health_score: Optional[SoilHealthScore] = None
+    health_score: SoilHealthScore | None = None
 
 
 class FertilizerAdvice(BaseModel):
@@ -104,15 +104,15 @@ class Recommendation(BaseModel):
     immediate_action: str
     prevention: str
     fertilizer: str
-    soil_specific_advice: Optional[str] = None
+    soil_specific_advice: str | None = None
     urgency: str
 
 
 class RecommendationRequest(BaseModel):
     disease_name: str
     confidence: float = Field(..., ge=0, le=1)
-    latitude: Optional[float] = Field(None, ge=-90, le=90)
-    longitude: Optional[float] = Field(None, ge=-180, le=180)
+    latitude: float | None = Field(None, ge=-90, le=90)
+    longitude: float | None = Field(None, ge=-180, le=180)
 
 
 class RecommendationResponse(BaseModel):
@@ -143,7 +143,7 @@ class HealthCheckResponse(BaseModel):
 class ErrorResponse(BaseModel):
     success: bool = False
     error: str
-    detail: Optional[str] = None
+    detail: str | None = None
 
 
 # ============================================
@@ -168,7 +168,7 @@ class ChatResponse(BaseModel):
 
 class EnhancedDiagnosisRequest(BaseModel):
     detections: list[dict]
-    soil_data: Optional[dict] = None
+    soil_data: dict | None = None
     language: str = "en"
 
 

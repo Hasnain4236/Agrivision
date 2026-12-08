@@ -16,22 +16,21 @@ Features:
 """
 import json
 import math
-import time
 import sqlite3
+import sys
+import time
 from pathlib import Path
-from typing import Optional
+
 from loguru import logger
 
-import sys
 sys.path.append(str(Path(__file__).parent))
-from utils.config import (
-    SOIL_PROPERTIES, SOILGRIDS_BASE_URL,
-    SOIL_CACHE_DIR
-)
+from utils.config import SOIL_CACHE_DIR, SOIL_PROPERTIES, SOILGRIDS_BASE_URL
 from utils.helpers import (
-    classify_soil_texture, get_soil_health_score, ensure_dir, timer
+    classify_soil_texture,
+    ensure_dir,
+    get_soil_health_score,
+    timer,
 )
-
 
 # ============================================
 # WRB SOIL CLASS → ESTIMATED PROPERTIES
@@ -147,7 +146,7 @@ GLOBAL_AVERAGE_SOIL = {
 class SoilDatabase:
     """Local SQLite cache for soil data (offline-first architecture)."""
     
-    def __init__(self, db_path: str = None):
+    def __init__(self, db_path: str | None = None):
         if db_path is None:
             ensure_dir(SOIL_CACHE_DIR)
             db_path = str(SOIL_CACHE_DIR / "soil_cache.db")
@@ -173,7 +172,7 @@ class SoilDatabase:
                 ON soil_cache(latitude, longitude)
             """)
     
-    def get(self, lat: float, lon: float, max_age_hours: int = 720) -> Optional[dict]:
+    def get(self, lat: float, lon: float, max_age_hours: int = 720) -> dict | None:
         """Retrieve cached soil data if fresh enough (default: 30 days)."""
         with sqlite3.connect(self.db_path) as conn:
             row = conn.execute(
@@ -251,7 +250,7 @@ class GeoEngine:
         if wrb_data is not None:
             estimated = self._process_wrb_classification(wrb_data)
             if estimated is not None:
-                logger.info(f"✅ Source 2: WRB classification → estimated properties")
+                logger.info("✅ Source 2: WRB classification → estimated properties")
                 # Wrap in SoilGrids-like format for _process_soil_data
                 fake_raw = self._estimates_to_raw_format(estimated)
                 wrb_class = wrb_data.get('wrb_class_name', 'Unknown')
@@ -290,7 +289,7 @@ class GeoEngine:
     # --------------------------------------------------
     # Source 1: SoilGrids Properties API
     # --------------------------------------------------
-    def _fetch_soilgrids(self, lat: float, lon: float) -> Optional[dict]:
+    def _fetch_soilgrids(self, lat: float, lon: float) -> dict | None:
         """Fetch soil data from ISRIC SoilGrids 2.0 REST API."""
         import requests
         
@@ -344,7 +343,7 @@ class GeoEngine:
     # --------------------------------------------------
     # Source 2: SoilGrids WRB Classification
     # --------------------------------------------------
-    def _fetch_soilgrids_classification(self, lat: float, lon: float) -> Optional[dict]:
+    def _fetch_soilgrids_classification(self, lat: float, lon: float) -> dict | None:
         """Fetch WRB soil classification from SoilGrids classification endpoint."""
         import requests
         
@@ -362,7 +361,7 @@ class GeoEngine:
             logger.warning(f"⚠️ Classification endpoint error: {e}")
             return None
 
-    def _process_wrb_classification(self, wrb_data: dict) -> Optional[dict]:
+    def _process_wrb_classification(self, wrb_data: dict) -> dict | None:
         """
         Convert WRB classification response to estimated soil properties.
         Uses probability-weighted blending of top WRB classes.
@@ -386,16 +385,16 @@ class GeoEngine:
             
             # Try partial match (e.g., "Haplic Cambisols" → "Cambisols")
             if wrb_class:
-                for key in WRB_SOIL_ESTIMATES:
+                for key, estimate in WRB_SOIL_ESTIMATES.items():
                     if key.lower() in wrb_class.lower() or wrb_class.lower() in key.lower():
-                        return WRB_SOIL_ESTIMATES[key].copy()
+                        return estimate.copy()
             
             return None
         except Exception as e:
             logger.warning(f"⚠️ Error processing WRB classification: {e}")
             return None
 
-    def _blend_wrb_estimates(self, probabilities: list) -> Optional[dict]:
+    def _blend_wrb_estimates(self, probabilities: list) -> dict | None:
         """
         Blend estimated properties from multiple WRB classes weighted by probability.
         
@@ -432,22 +431,22 @@ class GeoEngine:
         # Normalize
         return {k: round(v / total_weight) for k, v in blended.items()}
 
-    def _lookup_wrb(self, name: str) -> Optional[dict]:
+    def _lookup_wrb(self, name: str) -> dict | None:
         """Lookup WRB class estimates by exact or partial match."""
         if not name:
             return None
         if name in WRB_SOIL_ESTIMATES:
             return WRB_SOIL_ESTIMATES[name]
         # Partial match
-        for key in WRB_SOIL_ESTIMATES:
+        for key, estimate in WRB_SOIL_ESTIMATES.items():
             if key.lower() in name.lower() or name.lower() in key.lower():
-                return WRB_SOIL_ESTIMATES[key]
+                return estimate
         return None
 
     # --------------------------------------------------
     # Source 3: Regional Soil Database
     # --------------------------------------------------
-    def _get_regional_estimate(self, lat: float, lon: float) -> Optional[tuple]:
+    def _get_regional_estimate(self, lat: float, lon: float) -> tuple | None:
         """
         Find matching region from built-in database.
         Returns (region_name, properties_dict) or None.

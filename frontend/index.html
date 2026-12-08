@@ -117,17 +117,20 @@
             <div class="scanner-layout">
                 <div class="scanner-upload-card">
                     <div class="upload-zone" id="uploadZone">
-                        <input type="file" id="imageInput" accept="image/*" capture="environment" hidden>
+                        <!-- Two inputs: `capture` forces the camera on phones and hides the gallery,
+                             so the gallery/file picker must be a separate input without it. -->
+                        <input type="file" id="imageInput" accept="image/*" hidden>
+                        <input type="file" id="cameraInput" accept="image/*" capture="environment" hidden>
                         <div class="upload-placeholder" id="uploadPlaceholder">
                             <div class="upload-icon-ring"><i class="fas fa-cloud-upload-alt"></i></div>
                             <h3>Drop a leaf photo here</h3>
-                            <p>or tap to take a photo</p>
-                            <span class="upload-hint">JPG, PNG • Max 10 MB</span>
+                            <p>or tap to choose a photo</p>
+                            <span class="upload-hint">📸 Best results: one leaf, close up, filling the photo, in daylight</span>
                         </div>
                         <img id="previewImage" class="preview-image hidden" alt="Plant preview">
                     </div>
                     <div class="scanner-actions">
-                        <button class="btn btn-outline btn-icon" id="selectImageBtn"><i class="fas fa-folder-open"></i> Browse</button>
+                        <button class="btn btn-outline btn-icon" id="selectImageBtn"><i class="fas fa-images"></i> Gallery</button>
                         <button class="btn btn-outline btn-icon" id="cameraBtn"><i class="fas fa-camera"></i> Camera</button>
                         <button class="btn btn-primary btn-icon btn-grow" id="analyzeBtn" disabled><i class="fas fa-microscope"></i> Check My Plant</button>
                     </div>
@@ -257,8 +260,8 @@
         <div class="page-inner">
             <div class="page-header"><h1><i class="fas fa-cog"></i> Settings</h1><p>Adjust the app to your needs.</p></div>
             <div class="settings-grid">
-                <div class="setting-card"><div class="setting-header"><i class="fas fa-server"></i><div><h3>Server Address</h3><p>Where the AI brain lives</p></div></div><input type="text" id="apiUrlInput" class="setting-input" value="http://localhost:8000"><button class="btn btn-sm btn-outline" id="saveApiUrlBtn"><i class="fas fa-save"></i> Save & Test</button></div>
-                <div class="setting-card"><div class="setting-header"><i class="fas fa-sliders-h"></i><div><h3>Detection Sensitivity</h3><p>How sure the AI needs to be</p></div></div><div class="range-wrap"><input type="range" id="confThreshold" min="10" max="90" value="25"><span class="range-value" id="confValue">25%</span></div></div>
+                <div class="setting-card"><div class="setting-header"><i class="fas fa-server"></i><div><h3>Server Address</h3><p>Where the AI brain lives</p></div></div><input type="text" id="apiUrlInput" class="setting-input" value=""><button class="btn btn-sm btn-outline" id="saveApiUrlBtn"><i class="fas fa-save"></i> Save & Test</button></div>
+                <div class="setting-card"><div class="setting-header"><i class="fas fa-sliders-h"></i><div><h3>Detection Sensitivity</h3><p>How sure the AI needs to be</p></div></div><div class="range-wrap"><input type="range" id="confThreshold" min="10" max="90" value="50"><span class="range-value" id="confValue">50%</span></div></div>
                 <div class="setting-card"><div class="setting-header"><i class="fas fa-language"></i><div><h3>Language</h3><p>For AI responses and voice</p></div></div><select class="setting-select" id="langSelect"><option value="en" selected>English</option><option value="ur">اردو (Urdu)</option><option value="hi">हिन्दी (Hindi)</option><option value="pt">Português</option><option value="es">Español</option><option value="ar">العربية (Arabic)</option><option value="fr">Français</option><option value="zh">中文 (Chinese)</option></select></div>
                 <div class="setting-card"><div class="setting-header"><i class="fas fa-volume-up"></i><div><h3>Auto Read Aloud</h3><p>Speak results when scan is done</p></div></div><label class="toggle-wrap"><input type="checkbox" id="autoSpeak"><span class="toggle-track"><span class="toggle-thumb"></span></span></label></div>
                 <div class="setting-card"><div class="setting-header"><i class="fas fa-trash-can"></i><div><h3>Clear My Data</h3><p>Delete scan history</p></div></div><button class="btn btn-sm btn-danger" id="clearAllDataBtn"><i class="fas fa-trash"></i> Clear Everything</button></div>
@@ -284,7 +287,7 @@
                 <div class="about-feature"><div class="about-feature-icon">🆓</div><h3>Always Free</h3><p>No costs. No ads. A gift to the farming community.</p></div>
             </div>
             <div class="about-coverage-card"><h3>🌱 I Can Help With</h3><p><strong>14 crops</strong> and <strong>38 diseases</strong> — Apple, Corn, Grape, Orange, Peach, Pepper, Potato, Strawberry, Tomato, and more. Always learning new ones!</p></div>
-            <div class="about-footer-note"><p>🤲 Built for the welfare of farmers worldwide.</p><p class="about-version">AgriVision v2.0 • Powered by YOLOv11 AI + Gemini</p></div>
+            <div class="about-footer-note"><p>🤲 Built for the welfare of farmers worldwide.</p><p class="about-version">AgriVision v2.0 • Powered by YOLOv11 AI</p></div>
         </div>
     </section>
 

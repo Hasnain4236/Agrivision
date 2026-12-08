@@ -3,12 +3,12 @@ AgriVision - Authentication & Security
 ========================================
 API key authentication and rate limiting for production use.
 """
-import os
-import time
 import hashlib
+import os
 import secrets
-from typing import Optional
-from fastapi import HTTPException, Security, Request
+import time
+
+from fastapi import HTTPException, Request, Security
 from fastapi.security import APIKeyHeader, APIKeyQuery
 from loguru import logger
 
@@ -26,8 +26,7 @@ _DEV_API_KEY = os.getenv("DEV_API_KEY", "agrivision-dev-key-2025")
 
 
 def _init_api_keys():
-    """Initialize API keys from environment."""
-    global _VALID_API_KEYS
+    """Initialize API keys from environment (mutates the module-level dict in place)."""
     
     # Development key (always available when auth is enabled)
     _VALID_API_KEYS[_hash_key(_DEV_API_KEY)] = {
@@ -62,9 +61,9 @@ def generate_api_key() -> str:
 
 
 async def verify_api_key(
-    header_key: Optional[str] = Security(API_KEY_HEADER),
-    query_key: Optional[str] = Security(API_KEY_QUERY),
-) -> Optional[dict]:
+    header_key: str | None = Security(API_KEY_HEADER),
+    query_key: str | None = Security(API_KEY_QUERY),
+) -> dict | None:
     """
     Verify API key from header or query parameter.
     
@@ -106,7 +105,7 @@ class RateLimiter:
         self._default_limit = int(os.getenv("RATE_LIMIT", "60"))  # per minute
         self._window = 60  # seconds
     
-    def check(self, client_id: str, limit: Optional[int] = None) -> bool:
+    def check(self, client_id: str, limit: int | None = None) -> bool:
         """
         Check if a request is allowed.
         
@@ -135,7 +134,7 @@ class RateLimiter:
         self._buckets[client_id].append(now)
         return True
     
-    def get_remaining(self, client_id: str, limit: Optional[int] = None) -> int:
+    def get_remaining(self, client_id: str, limit: int | None = None) -> int:
         """Get remaining requests in the current window."""
         max_requests = limit or self._default_limit
         now = time.time()

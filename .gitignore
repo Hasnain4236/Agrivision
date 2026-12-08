@@ -67,3 +67,6 @@ frontend/.env.local
 data/
 dataset/
 AgriVision.apk
+
+# Generated Vercel build (scripts/build_vercel.py)
+deploy/

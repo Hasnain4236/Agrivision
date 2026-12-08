@@ -1,0 +1,18 @@
+# ============================================
+# AgriVision - runtime dependencies for SERVING the web app / API only.
+# (requirements.txt also has the training, geospatial and dev tooling.)
+# Used by the Dockerfile; install torch CPU wheels with
+#   pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements-serve.txt
+# ============================================
+ultralytics>=8.3.0          # YOLOv11 inference (pulls torch, torchvision, opencv, numpy)
+torch>=2.1.0
+torchvision>=0.16.0
+Pillow>=10.0.0
+fastapi>=0.109.0
+uvicorn[standard]>=0.27.0
+python-multipart>=0.0.6     # file uploads
+pydantic>=2.5.0
+loguru>=0.7.0
+python-dotenv>=1.0.0
+requests>=2.31.0            # SoilGrids, OpenRouter model list, Ollama
+openai>=1.0.0               # OpenRouter client (AI chat / explanations)

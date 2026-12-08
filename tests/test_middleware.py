@@ -6,7 +6,8 @@ Tests request logging, timing, rate limiting middleware, and metrics collection.
 import sys
 import time
 from pathlib import Path
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock, patch
+
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
@@ -109,6 +110,7 @@ class TestMiddlewareIntegration:
     @pytest.fixture
     def client(self):
         from fastapi.testclient import TestClient
+
         from api.main import app
         return TestClient(app)
 
@@ -117,7 +119,7 @@ class TestMiddlewareIntegration:
         assert "X-Process-Time" in response.headers
 
     def test_response_has_rate_limit_header_on_api(self, client):
-        response = client.get("/api/v1/health")
+        response = client.get("/api/v1/classes")
         # Rate limit headers added by middleware
         assert "X-RateLimit-Remaining" in response.headers
 
@@ -130,7 +132,7 @@ class TestMiddlewareIntegration:
         assert "total_requests" in data
 
     def test_root_endpoint_has_metrics_in_endpoints(self, client):
-        response = client.get("/")
+        response = client.get("/api")
         data = response.json()
         assert "metrics" in data["endpoints"]
 
@@ -169,12 +171,20 @@ class TestMiddlewareIntegration:
         with patch('api.middleware.rate_limiter') as mock_rl:
             mock_rl.check.return_value = False
             mock_rl.get_remaining.return_value = 0
-            response = client.get("/api/v1/health")
+            response = client.get("/api/v1/classes")
             assert response.status_code == 429
             data = response.json()
             assert "rate limit" in data["error"].lower()
             assert response.headers["Retry-After"] == "60"
             assert response.headers["X-RateLimit-Remaining"] == "0"
+
+    def test_health_polling_is_not_rate_limited(self, client):
+        """The web page polls /api/v1/health every 30 s; it must not use up the quota."""
+        with patch('api.middleware.rate_limiter') as mock_rl:
+            mock_rl.check.return_value = False
+            response = client.get("/api/v1/health")
+        assert response.status_code == 200
+        mock_rl.check.assert_not_called()
 
     def test_rate_limit_not_applied_to_static(self, client):
         """Static file paths should bypass rate limiting."""

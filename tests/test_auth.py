@@ -3,11 +3,12 @@ AgriVision - Authentication & Rate Limiting Tests
 ===================================================
 Tests API key verification, rate limiting, and security middleware.
 """
-import sys
 import os
+import sys
 import time
 from pathlib import Path
 from unittest.mock import patch
+
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
@@ -264,7 +265,7 @@ class TestInitApiKeys:
         assert _hash_key(dev_key) in _VALID_API_KEYS
 
     def test_init_with_extra_keys(self):
-        from api.auth import _init_api_keys, _VALID_API_KEYS, _hash_key
+        from api.auth import _VALID_API_KEYS, _hash_key, _init_api_keys
         with patch.dict(os.environ, {"API_KEYS": "key1,key2,key3"}):
             _init_api_keys()
             assert _hash_key("key1") in _VALID_API_KEYS
@@ -272,7 +273,7 @@ class TestInitApiKeys:
             assert _hash_key("key3") in _VALID_API_KEYS
 
     def test_init_with_empty_extra_keys(self):
-        from api.auth import _init_api_keys, _VALID_API_KEYS
+        from api.auth import _VALID_API_KEYS, _init_api_keys
         with patch.dict(os.environ, {"API_KEYS": ""}):
             _init_api_keys()
             # Should still have the dev key at minimum

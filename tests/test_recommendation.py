@@ -5,11 +5,13 @@ Tests treatment recommendations, batch processing, and farmer-friendly output.
 """
 import sys
 from pathlib import Path
+
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 from importlib import import_module
+
 rec_module = import_module('04_recommendation')
 RecommendationEngine = rec_module.RecommendationEngine
 

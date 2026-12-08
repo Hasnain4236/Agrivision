@@ -1,11 +1,10 @@
 # ============================================
 # AgriVision - Docker Compose
-# Full-stack development & production setup
+#   docker compose up -d --build
+#   App (via nginx): http://localhost   |   API directly: http://localhost:8000
 # ============================================
-version: "3.9"
-
 services:
-  # ---- API Backend ----
+  # ---- API Backend (also serves the web app) ----
   api:
     build:
       context: .
@@ -14,20 +13,26 @@ services:
     ports:
       - "8000:8000"
     volumes:
-      - ./data:/app/data
-      - ./models:/app/models
+      - ./data:/app/data          # soil cache survives restarts
       - ./logs:/app/logs
+    env_file:
+      - path: .env                # OPENROUTER_API_KEY etc. (optional)
+        required: false
     environment:
       - API_HOST=0.0.0.0
       - API_PORT=8000
       - LOG_LEVEL=INFO
+      # Reach an Ollama running on the host machine (local AI fallback)
+      - OLLAMA_URL=http://host.docker.internal:11434
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "python", "-c", "import requests; requests.get('http://localhost:8000/api/v1/health')"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health', timeout=8)"]
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 15s
+      start_period: 30s
 
   # ---- Nginx Reverse Proxy + Frontend ----
   web:

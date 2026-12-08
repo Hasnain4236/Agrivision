@@ -4,6 +4,7 @@ All project-wide settings and constants.
 """
 import os
 from pathlib import Path
+
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -12,7 +13,12 @@ load_dotenv()
 # PATH CONFIGURATION
 # ============================================
 PROJECT_ROOT = Path(__file__).parent.parent.parent
-DATA_DIR = PROJECT_ROOT / "data"
+# Serverless hosts (Vercel sets VERCEL=1) have a read-only project dir: only /tmp is writable.
+IS_SERVERLESS = bool(os.getenv("VERCEL") or os.getenv("AWS_LAMBDA_FUNCTION_NAME"))
+DATA_DIR = Path(
+    os.getenv("AGRIVISION_DATA_DIR")
+    or ("/tmp/agrivision-data" if IS_SERVERLESS else str(PROJECT_ROOT / "data"))
+)
 RAW_DIR = DATA_DIR / "raw"
 PROCESSED_DIR = DATA_DIR / "processed"
 SOIL_CACHE_DIR = DATA_DIR / "soil_cache"
@@ -23,6 +29,15 @@ MODELS_DIR = PROJECT_ROOT / "models"
 # ============================================
 YOLO_BASE_MODEL = "yolo11n.pt"
 PRODUCTION_MODEL = MODELS_DIR / "production_v1.tflite"
+# Trained 38-class disease model committed to the repo (models/ is gitignored,
+# so a fresh clone only has this copy). Override with AGRIVISION_MODEL_PATH.
+TRAINED_MODEL_PATH = Path(
+    os.getenv("AGRIVISION_MODEL_PATH", str(PROJECT_ROOT / "Yolo_model" / "best.pt"))
+)
+# Same model exported to ONNX: used when PyTorch/Ultralytics aren't installed (e.g. Vercel).
+TRAINED_ONNX_PATH = Path(
+    os.getenv("AGRIVISION_ONNX_PATH", str(PROJECT_ROOT / "Yolo_model" / "best.onnx"))
+)
 IMAGE_SIZE = 640
 CONFIDENCE_THRESHOLD = 0.25
 IOU_THRESHOLD = 0.45
@@ -153,7 +168,7 @@ TRAINING_CONFIG = {
 # API CONFIGURATION
 # ============================================
 API_HOST = os.getenv("API_HOST", "0.0.0.0")
-API_PORT = int(os.getenv("API_PORT", 8000))
+API_PORT = int(os.getenv("API_PORT", "8000"))
 API_VERSION = "v1"
 API_TITLE = "AgriVision API"
 API_DESCRIPTION = "AI-Powered Agricultural Intelligence System"

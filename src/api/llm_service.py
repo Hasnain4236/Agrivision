@@ -5,31 +5,52 @@ Uses OpenRouter's FREE models for farmer-friendly AI explanations,
 multilingual voice chat, and conversational crop advice.
 No billing required — cycles through free-tier models via OpenRouter.
 """
+import asyncio
+import json
 import os
 import re
-import json
 import time
+
 from loguru import logger
 
 _client = None
 
-# Free models on OpenRouter — ordered by reliability & speed.
-# No "thinking" models (DeepSeek R1) — they take 30-45s.
-# Google gemma-3-4b/12b removed: 400 "Developer instruction not enabled".
-# All verified to exist on OpenRouter as of 2026-02.
-_FREE_MODELS = [
-    "stepfun/step-3.5-flash:free",            # fast, reliable
-    "nvidia/nemotron-nano-9b-v2:free",         # fast Nvidia model
-    "openai/gpt-oss-20b:free",                 # OSS GPT variant
-    "z-ai/glm-4.5-air:free",                   # Zhipu GLM
-    "upstage/solar-pro-3:free",                 # Korean solar model
-    "qwen/qwen3-4b:free",                      # Alibaba Qwen
-    "meta-llama/llama-3.2-3b-instruct:free",   # small Llama
-    "meta-llama/llama-3.3-70b-instruct:free",  # large Llama
-    "google/gemma-3-27b-it:free",              # Google Gemma 27B
-    "mistralai/mistral-small-3.1-24b-instruct:free",
-    "nousresearch/hermes-3-llama-3.1-405b:free",
+# OpenRouter's free models change every few months (the whole Feb-2026 list was gone by
+# Dec 2026), so the list is read live from OpenRouter and these are only a preference order.
+# Checked 2026-12-08: nemotron-3-ultra answers well (also in Urdu); gemma-4 is often
+# rate-limited (429); nemotron-3.5-lightning returned empty content.
+# Override with OPENROUTER_MODELS="id1,id2,..." in .env.
+_PREFERRED_FREE_MODELS = [
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "google/gemma-4-31b-it:free",
+    "google/gemma-4-26b-a4b-it:free",
+    "nvidia/nemotron-3.5-super-vl:free",
 ]
+_MAX_MODEL_ATTEMPTS = 4      # then fall back to local Ollama
+_PER_MODEL_TIMEOUT = 30      # seconds; a good Urdu answer took ~20 s
+_models_cache: tuple[float, list[str]] | None = None
+
+
+def _free_models() -> list[str]:
+    """Free OpenRouter models to try, preferred ones first. Cached for 6 hours."""
+    global _models_cache
+    override = [m.strip() for m in os.getenv("OPENROUTER_MODELS", "").split(",") if m.strip()]
+    if override:
+        return override
+    now = time.monotonic()
+    if _models_cache and now - _models_cache[0] < 6 * 3600:
+        return _models_cache[1]
+    import requests
+    try:
+        data = requests.get("https://openrouter.ai/api/v1/models", timeout=10).json()["data"]
+        live = {m["id"] for m in data if m["id"].endswith(":free")}
+        models = [m for m in _PREFERRED_FREE_MODELS if m in live]
+        models += sorted(live - set(models))
+    except Exception as e:
+        logger.warning(f"Could not list OpenRouter models ({e}); using preferred list")
+        return list(_PREFERRED_FREE_MODELS)
+    _models_cache = (now, models)
+    return models
 
 
 def _get_client():
@@ -43,6 +64,7 @@ def _get_client():
         _client = OpenAI(
             base_url="https://openrouter.ai/api/v1",
             api_key=api_key,
+            max_retries=0,  # we move on to the next model ourselves; SDK retries tripled the wait
         )
         logger.info("✅ OpenRouter LLM client initialized")
     return _client
@@ -53,25 +75,35 @@ def _call_with_fallback(messages, temperature=0.7, max_tokens=500):
     client = _get_client()
     last_error = None
 
-    for model_id in _FREE_MODELS:
+    for model_id in _free_models()[:_MAX_MODEL_ATTEMPTS]:
         try:
             response = client.chat.completions.create(
                 model=model_id,
                 messages=messages,
                 temperature=temperature,
                 max_tokens=max_tokens,
-                timeout=12,  # 12s per model — fail fast, try next
+                timeout=_PER_MODEL_TIMEOUT,
+                # Hidden reasoning ate the token budget (an Urdu answer was cut to 42 chars)
+                # and took ~44 s vs ~12 s without it. Models that don't reason ignore this.
+                extra_body={"reasoning": {"enabled": False}},
             )
-            text = response.choices[0].message.content
+            choice = response.choices[0]
+            text = choice.message.content
             if text:
                 # Strip <think>...</think> tags from reasoning models
                 text = re.sub(r'<think>.*?</think>', '', text, flags=re.DOTALL).strip()
+                if choice.finish_reason == "length" and len(text) < 200:
+                    logger.warning(f"⏳ {model_id} ran out of tokens after {len(text)} chars, trying next...")
+                    continue
                 if text:
                     logger.info(f"✅ LLM response from {model_id} ({len(text)} chars)")
                     return text
         except Exception as e:
             last_error = e
             err_str = str(e)
+            if "401" in err_str:
+                logger.error("❌ OpenRouter rejected the API key (401) — check OPENROUTER_API_KEY")
+                break
             if "429" in err_str or "rate" in err_str.lower():
                 logger.warning(f"⏳ Rate limited on {model_id}, trying next...")
                 time.sleep(0.3)
@@ -88,6 +120,82 @@ def _call_with_fallback(messages, temperature=0.7, max_tokens=500):
 
     logger.error(f"All free models failed. Last error: {last_error}")
     return ""
+
+
+# ─────────────────────────────────────────────
+#  Local fallback: Ollama (no API key, works offline)
+# ─────────────────────────────────────────────
+OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434").rstrip("/")
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen3.5:2b-q4_K_M")
+_status_cache: tuple[float, str] | None = None
+
+
+def _ollama_has_model() -> bool:
+    """True if a local Ollama server is up and has OLLAMA_MODEL installed."""
+    import requests
+    try:
+        tags = requests.get(f"{OLLAMA_URL}/api/tags", timeout=1.5).json()
+    except Exception:
+        return False
+    names = {m.get("name") for m in tags.get("models", [])}
+    return OLLAMA_MODEL in names or f"{OLLAMA_MODEL}:latest" in names
+
+
+def llm_status() -> str:
+    """Which AI backend answers chat/explanations: 'openrouter', 'ollama' or 'not_configured'.
+
+    Cached for 30 s because the web page polls /health.
+    """
+    global _status_cache
+    now = time.monotonic()
+    if _status_cache and now - _status_cache[0] < 30:
+        return _status_cache[1]
+    if os.getenv("OPENROUTER_API_KEY"):
+        status = "openrouter"
+    elif _ollama_has_model():
+        status = "ollama"
+    else:
+        status = "not_configured"
+    _status_cache = (now, status)
+    return status
+
+
+def _call_ollama(messages, temperature=0.7, max_tokens=500):
+    """Ask the local Ollama model. Returns '' if it is unavailable."""
+    import requests
+    try:
+        r = requests.post(f"{OLLAMA_URL}/api/chat", timeout=120, json={
+            "model": OLLAMA_MODEL,
+            "messages": messages,
+            "stream": False,
+            "think": False,          # Qwen 3.x "thinking" costs many seconds; not needed here
+            "keep_alive": "10m",
+            "options": {"temperature": temperature, "top_p": 0.8, "top_k": 20, "num_predict": max_tokens},
+        })
+        r.raise_for_status()
+        text = r.json().get("message", {}).get("content", "")
+        text = re.sub(r'<think>.*?</think>', '', text, flags=re.DOTALL).strip()
+        if text:
+            logger.info(f"✅ LLM response from local Ollama {OLLAMA_MODEL} ({len(text)} chars)")
+        return text
+    except Exception as e:
+        logger.warning(f"Local Ollama ({OLLAMA_MODEL}) failed: {e}")
+        return ""
+
+
+def _call_llm(messages, temperature=0.7, max_tokens=500):
+    """OpenRouter if a key is set, otherwise (or if every free model fails) local Ollama."""
+    if os.getenv("OPENROUTER_API_KEY"):
+        text = _call_with_fallback(messages, temperature=temperature, max_tokens=max_tokens)
+        if text:
+            return text
+    return _call_ollama(messages, temperature=temperature, max_tokens=max_tokens)
+
+
+NOT_CONFIGURED_REPLY = (
+    "The AI helper isn't set up on this server yet. Ask the person running AgriVision to add an "
+    "OPENROUTER_API_KEY to the .env file, or to start Ollama with the model set in OLLAMA_MODEL. 🌱"
+)
 
 
 # ─────────────────────────────────────────────
@@ -126,7 +234,9 @@ Please give the farmer a friendly, actionable summary."""
             {"role": "system", "content": DIAGNOSIS_SYSTEM},
             {"role": "user", "content": prompt},
         ]
-        return _call_with_fallback(messages, temperature=0.7, max_tokens=500)
+        # Blocking HTTP calls (up to 12s per model): run in a worker thread so the
+        # server keeps answering other requests (e.g. scans) meanwhile.
+        return await asyncio.to_thread(_call_llm, messages, temperature=0.7, max_tokens=500)
     except Exception as e:
         logger.error(f"Enhanced diagnosis error: {e}")
         return ""
@@ -162,9 +272,11 @@ async def chat_with_farmer(message, history=None, language="en"):
 
         messages.append({"role": "user", "content": message})
 
-        result = _call_with_fallback(messages, temperature=0.8, max_tokens=400)
+        result = await asyncio.to_thread(_call_llm, messages, temperature=0.8, max_tokens=400)
         if result:
             return result
+        if llm_status() == "not_configured":
+            return NOT_CONFIGURED_REPLY
         return "I'm sorry, I couldn't process that right now. Please try again in a moment. 🌱"
     except Exception as e:
         logger.error(f"Chat error: {e}")
@@ -176,4 +288,4 @@ async def chat_with_farmer(message, history=None, language="en"):
 # ─────────────────────────────────────────────
 async def text_to_speech(text, language="en"):
     """Placeholder - TTS handled client-side via Web Speech API."""
-    return None
+    return

@@ -4,12 +4,14 @@ AgriVision - Unit Tests for Data Preparation
 Tests directory creation, YOLO config generation, and bbox conversion.
 """
 import sys
-import yaml
 from pathlib import Path
+
+import yaml
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 from importlib import import_module
+
 prep_module = import_module('01_prepare_data')
 
 

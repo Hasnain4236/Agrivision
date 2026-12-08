@@ -23,7 +23,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install linting tools
-        run: pip install ruff
+        run: pip install ruff==0.17.4   # pinned: new ruff releases add default rules
 
       - name: Run Ruff linter
         run: ruff check src/ tests/
@@ -46,7 +46,7 @@ jobs:
           pip install --upgrade pip
           pip install fastapi uvicorn pydantic python-multipart loguru \
             python-dotenv pyyaml requests Pillow numpy pandas scikit-learn \
-            pytest pytest-asyncio pytest-cov httpx aiofiles ruff \
+            pytest pytest-asyncio pytest-cov httpx aiofiles ruff==0.17.4 \
             python-jose[cryptography] passlib[bcrypt]
 
       - name: Run tests with coverage
@@ -83,6 +83,11 @@ jobs:
       - name: Verify container starts
         run: |
           docker run -d --name agrivision-test -p 8000:8000 agrivision:latest
-          sleep 10
-          curl -f http://localhost:8000/api/v1/health || exit 1
+          # Model loading can take longer than a fixed sleep: poll for up to 2 minutes.
+          for i in $(seq 1 60); do
+            if curl -sf http://localhost:8000/api/v1/health; then ok=1; break; fi
+            sleep 2
+          done
+          docker logs agrivision-test | tail -30
           docker stop agrivision-test
+          [ "${ok:-0}" = 1 ] || exit 1

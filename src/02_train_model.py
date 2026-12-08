@@ -10,12 +10,17 @@ Features:
 """
 import sys
 from pathlib import Path
+
 from loguru import logger
 
 sys.path.append(str(Path(__file__).parent))
 from utils.config import (
-    PROCESSED_DIR, MODELS_DIR, YOLO_BASE_MODEL,
-    TRAINING_CONFIG, DISEASE_CLASSES, IMAGE_SIZE
+    DISEASE_CLASSES,
+    IMAGE_SIZE,
+    MODELS_DIR,
+    PROCESSED_DIR,
+    TRAINING_CONFIG,
+    YOLO_BASE_MODEL,
 )
 from utils.helpers import ensure_dir, timer
 
@@ -23,8 +28,8 @@ from utils.helpers import ensure_dir, timer
 @timer
 def train_agri_model(
     resume: bool = False,
-    epochs: int = None,
-    batch_size: int = None,
+    epochs: int | None = None,
+    batch_size: int | None = None,
     model_name: str = "agri_vision_v1"
 ):
     """
@@ -103,7 +108,7 @@ def _has_gpu():
 
 
 @timer
-def validate_model(model, data_yaml: str = None):
+def validate_model(model, data_yaml: str | None = None):
     """Run validation and print detailed metrics."""
     if data_yaml is None:
         data_yaml = str(PROCESSED_DIR / "data.yaml")

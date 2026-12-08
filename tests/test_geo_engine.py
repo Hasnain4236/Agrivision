@@ -5,12 +5,14 @@ Tests soil data retrieval, caching, classification, and recommendations.
 """
 import sys
 from pathlib import Path
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock, patch
+
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 from importlib import import_module
+
 geo_module = import_module('03_geo_engine')
 GeoEngine = geo_module.GeoEngine
 SoilDatabase = geo_module.SoilDatabase

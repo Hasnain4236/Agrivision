@@ -4,11 +4,13 @@ AgriVision - API Middleware
 Request logging, timing, and monitoring middleware.
 """
 import time
-from fastapi import Request, Response
-from starlette.middleware.base import BaseHTTPMiddleware
-from loguru import logger
+from typing import ClassVar
 
-from api.auth import rate_limiter, get_client_ip
+from fastapi import Request, Response
+from loguru import logger
+from starlette.middleware.base import BaseHTTPMiddleware
+
+from api.auth import get_client_ip, rate_limiter
 
 
 class RequestLoggingMiddleware(BaseHTTPMiddleware):
@@ -54,7 +56,10 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     """Rate limit requests per client IP."""
     
     # Paths that are exempt from rate limiting
-    EXEMPT_PATHS = {"/", "/docs", "/redoc", "/openapi.json", "/app", "/health"}
+    # The web page polls /api/v1/health every 30 s; that must not use up a phone's quota.
+    EXEMPT_PATHS: ClassVar[frozenset[str]] = frozenset(
+        {"/", "/docs", "/redoc", "/openapi.json", "/app", "/api", "/health", "/api/v1/health"}
+    )
     
     async def dispatch(self, request: Request, call_next):
         path = request.url.path

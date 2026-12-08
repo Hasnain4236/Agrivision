@@ -9,19 +9,17 @@ Handles:
   - Train/Val split
   - data.yaml generation
 """
-import shutil
 import random
-import yaml
+import shutil
+import sys
 from pathlib import Path
+
+import yaml
 from loguru import logger
 
-import sys
 sys.path.append(str(Path(__file__).parent))
-from utils.config import (
-    RAW_DIR, PROCESSED_DIR, DISEASE_CLASSES
-)
+from utils.config import DISEASE_CLASSES, PROCESSED_DIR, RAW_DIR
 from utils.helpers import ensure_dir, get_image_files, timer
-
 
 # ============================================
 # CONFIGURATION
@@ -89,7 +87,7 @@ def convert_classification_to_detection(image_path, class_id):
     from PIL import Image
     
     img = Image.open(image_path)
-    w, h = img.size
+    _w, _h = img.size
     
     # Random margin to add variety (5-10% margin on each side)
     margin = random.uniform(0.05, 0.10)

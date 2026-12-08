@@ -1,0 +1,28 @@
+# Ruff configuration for AgriVision.
+# CI pins the ruff version (see .github/workflows/ci.yml) so new default rules in a
+# future ruff release can't turn the lint job red on their own.
+
+target-version = "py312"
+
+[lint]
+ignore = [
+    # The pipeline scripts are numbered on purpose (01_prepare_data.py ... 04_recommendation.py)
+    # and are loaded with importlib; renaming them would break the documented workflow.
+    "N999",
+    # Graceful degradation is a design goal: every external source (SoilGrids, LLMs, model
+    # loading) is wrapped in a broad `except Exception` that logs and falls back.
+    "BLE001",
+]
+
+[lint.flake8-bugbear]
+# FastAPI's documented idiom: File(...), Query(...), etc. as parameter defaults.
+extend-immutable-calls = [
+    "fastapi.File", "fastapi.Query", "fastapi.Path", "fastapi.Body",
+    "fastapi.Form", "fastapi.Depends", "fastapi.Security", "fastapi.Header",
+]
+
+[lint.per-file-ignores]
+# Test-only style rules: nested `with patch(...)` blocks, throwaway unpacked values,
+# mutable class attributes on fake objects, and pytest.raises(Exception) for
+# "any error is fine" checks.
+"tests/**" = ["SIM117", "RUF059", "RUF012", "B017"]

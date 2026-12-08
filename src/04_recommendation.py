@@ -11,10 +11,9 @@ Features:
 """
 import sys
 from pathlib import Path
-from typing import Optional
 
 sys.path.append(str(Path(__file__).parent))
-from utils.config import TREATMENT_DB, DEFAULT_TREATMENT
+from utils.config import DEFAULT_TREATMENT, TREATMENT_DB
 
 
 class RecommendationEngine:
@@ -28,7 +27,7 @@ class RecommendationEngine:
         self,
         disease_name: str,
         confidence: float,
-        soil_data: Optional[dict] = None
+        soil_data: dict | None = None
     ) -> dict:
         """
         Generate a comprehensive treatment recommendation.
@@ -75,7 +74,7 @@ class RecommendationEngine:
         
         return recommendation
     
-    def get_batch_recommendations(self, detections: list, soil_data: Optional[dict] = None) -> dict:
+    def get_batch_recommendations(self, detections: list, soil_data: dict | None = None) -> dict:
         """
         Generate recommendations for multiple detections from one image.
         
@@ -118,7 +117,7 @@ class RecommendationEngine:
         
         return report
     
-    def _healthy_recommendation(self, class_name: str, soil_data: Optional[dict]) -> dict:
+    def _healthy_recommendation(self, class_name: str, soil_data: dict | None) -> dict:
         """Generate recommendation for healthy plants."""
         if '___' in class_name:
             crop = class_name.split('___')[0].replace(',_', ', ').replace('_', ' ').title()
@@ -211,7 +210,7 @@ class RecommendationEngine:
         else:
             return '🟢 Low Risk - Minor issues detected'
     
-    def _get_general_advice(self, diseases: list, soil_data: Optional[dict]) -> list:
+    def _get_general_advice(self, diseases: list, soil_data: dict | None) -> list:
         """Generate general advice based on all findings."""
         advice = []
         

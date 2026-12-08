@@ -3,7 +3,7 @@
  * ====================================================
  * Multi-page farmer-centric dashboard with:
  *  - Sidebar navigation (8 pages)
- *  - Disease scanner with drag-drop, GPS, AI inference + Gemini explanation
+ *  - Disease scanner with drag-drop, GPS, AI inference + LLM explanation (OpenRouter or local Ollama)
  *  - AI Chat assistant with voice input/output (Web Speech API)
  *  - Leaflet soil map with SoilGrids 2.0 integration
  *  - Disease library (38 classes, search/filter, detail modal)
@@ -15,10 +15,32 @@
 // ============================================
 // GLOBAL STATE
 // ============================================
+
+// The page is normally served by the AgriVision server itself, so talk to the
+// same origin. This is what makes it work from a phone at http://<laptop-ip>:8000
+// ("localhost" on a phone is the phone, not the laptop).
+function defaultApiBase() {
+    return /^https?:$/.test(location.protocol) ? location.origin : 'http://localhost:8000';
+}
+
+function savedApiBase() {
+    const saved = localStorage.getItem('agrivision_api_url');
+    if (!saved) return null;
+    // A saved localhost URL is useless when the page was opened from another device.
+    const savedIsLocal = /\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(saved);
+    const pageIsLocal = ['localhost', '127.0.0.1'].includes(location.hostname);
+    return savedIsLocal && !pageIsLocal ? null : saved;
+}
+
+const DEFAULT_CONFIDENCE = 50;
+
 const APP = {
-    apiBase: localStorage.getItem('agrivision_api_url') || 'http://localhost:8000',
+    apiBase: savedApiBase() || defaultApiBase(),
     apiPath: '/api/v1',
-    confidence: parseInt(localStorage.getItem('agrivision_confidence') || '25', 10),
+    // 50%: in testing, real leaves scored 72-99% while non-plant photos produced false
+    // diagnoses at 27-45%. Adjustable in Settings -> Detection Sensitivity.
+    confidence: parseInt(localStorage.getItem('agrivision_confidence') || String(DEFAULT_CONFIDENCE), 10),
+    aiHelper: null,            // 'openrouter' | 'ollama' | 'not_configured' (from /health)
     language: localStorage.getItem('agrivision_language') || 'en',
     autoSpeak: localStorage.getItem('agrivision_autospeak') === 'true',
     userLocation: null,
@@ -139,6 +161,8 @@ async function checkAPIStatus() {
                 if (d) { d.classList.remove('offline'); d.classList.add('online'); }
             });
             if (statusText) statusText.textContent = 'API Online';
+            const health = await res.json().catch(() => ({}));
+            APP.aiHelper = health.services?.ai_helper ?? null;
         } else {
             throw new Error('Not OK');
         }
@@ -187,8 +211,10 @@ function initScanner() {
     const speakResultsBtn = document.getElementById('speakResultsBtn');
     const speakExplanationBtn = document.getElementById('speakExplanationBtn');
 
+    const cameraInput = document.getElementById('cameraInput');
+
     if (selectBtn) selectBtn.addEventListener('click', () => imageInput?.click());
-    if (cameraBtn) cameraBtn.addEventListener('click', () => imageInput?.click());
+    if (cameraBtn) cameraBtn.addEventListener('click', () => (cameraInput || imageInput)?.click());
     if (uploadZone) {
         uploadZone.addEventListener('click', (e) => {
             if (e.target.closest('button')) return;
@@ -196,12 +222,14 @@ function initScanner() {
         });
     }
 
-    if (imageInput) {
-        imageInput.addEventListener('change', (e) => {
+    [imageInput, cameraInput].forEach(input => {
+        if (!input) return;
+        input.addEventListener('change', (e) => {
             const file = e.target.files[0];
             if (file) handleFileSelect(file, previewImg, placeholder, analyzeBtn);
+            input.value = '';  // allow picking the same photo again
         });
-    }
+    });
 
     // Drag & drop
     if (uploadZone) {
@@ -251,16 +279,56 @@ function initScanner() {
 
 function handleFileSelect(file, previewImg, placeholder, analyzeBtn) {
     APP.selectedFile = file;
-    const reader = new FileReader();
-    reader.onload = (e) => {
-        if (previewImg) {
-            previewImg.src = e.target.result;
-            previewImg.classList.remove('hidden');
-        }
-        if (placeholder) placeholder.classList.add('hidden');
-    };
-    reader.readAsDataURL(file);
+    if (previewImg) {
+        // Object URL instead of a base64 data URL: a 10 MB phone photo would
+        // otherwise become a ~13 MB string held in memory.
+        if (previewImg.dataset.objectUrl) URL.revokeObjectURL(previewImg.dataset.objectUrl);
+        const url = URL.createObjectURL(file);
+        previewImg.dataset.objectUrl = url;
+        previewImg.src = url;
+        previewImg.classList.remove('hidden');
+    }
+    if (placeholder) placeholder.classList.add('hidden');
     if (analyzeBtn) analyzeBtn.disabled = false;
+}
+
+// Phone photos are typically 3–12 MB (and can exceed the 10 MB server limit),
+// but the model only looks at 640 px. Shrink to at most 1280 px before upload:
+// much faster on mobile data/Wi-Fi with no loss in accuracy. Drawing through an
+// <img> also applies the photo's EXIF rotation.
+const UPLOAD_MAX_DIM = 1280;
+
+async function prepareImageForUpload(file) {
+    try {
+        const url = URL.createObjectURL(file);
+        const img = await new Promise((resolve, reject) => {
+            const el = new Image();
+            el.onload = () => resolve(el);
+            el.onerror = reject;
+            el.src = url;
+        }).finally(() => URL.revokeObjectURL(url));
+
+        const longest = Math.max(img.naturalWidth, img.naturalHeight);
+        if (longest <= UPLOAD_MAX_DIM && file.size <= 1.5 * 1024 * 1024) return file;
+
+        const scale = Math.min(1, UPLOAD_MAX_DIM / longest);
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.naturalWidth * scale);
+        canvas.height = Math.round(img.naturalHeight * scale);
+        const ctx = canvas.getContext('2d');
+        // Default smoothing aliases badly at 3×+ reductions and costs the model accuracy.
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+        if (!blob) return file;
+        const name = (file.name || 'photo').replace(/\.[^.]+$/, '') + '.jpg';
+        return new File([blob], name, { type: 'image/jpeg' });
+    } catch {
+        // Browser can't decode it (e.g. HEIC on desktop Chrome): send as-is and
+        // let the server decide.
+        return file;
+    }
 }
 
 function clearScannerResults() {
@@ -280,8 +348,9 @@ function clearScannerResults() {
     APP.lastDetectionData = null;
 }
 
-async function analyzePlant(file) {
+async function analyzePlant(originalFile) {
     showLoading('🔬 Checking your plant...');
+    const file = await prepareImageForUpload(originalFile);
     const formData = new FormData();
     formData.append('image', file);
 
@@ -294,6 +363,12 @@ async function analyzePlant(file) {
 
     try {
         const res = await fetch(url, { method: 'POST', body: formData });
+
+        if (res.status >= 400 && res.status < 500) {
+            // Bad photo / too many requests: retrying won't help, show the server's reason.
+            const body = await res.json().catch(() => ({}));
+            throw new Error(body.detail || body.error || `API Error: ${res.status}`);
+        }
 
         if (!res.ok) {
             // Fallback to simple detection
@@ -321,6 +396,7 @@ async function analyzePlant(file) {
         const speakBtn = document.getElementById('speakResultsBtn');
         if (clearBtn) clearBtn.style.display = '';
         if (speakBtn) speakBtn.style.display = '';
+        scrollToResultsOnPhone();
 
         // Auto-speak results if enabled
         if (APP.autoSpeak) {
@@ -335,13 +411,20 @@ async function analyzePlant(file) {
 
     } catch (err) {
         renderError(err.message);
+        scrollToResultsOnPhone();
     } finally {
         hideLoading();
     }
 }
 
+// On phones the results card sits below the photo; bring it into view.
+function scrollToResultsOnPhone() {
+    if (window.innerWidth > 900) return;
+    document.querySelector('.scanner-results-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
 // ============================================
-// ENHANCED DIAGNOSIS (Gemini LLM)
+// ENHANCED DIAGNOSIS (LLM: OpenRouter or local Ollama)
 // ============================================
 async function fetchEnhancedDiagnosis() {
     if (!APP.lastDetectionData) return;
@@ -349,6 +432,13 @@ async function fetchEnhancedDiagnosis() {
     const aiBox = document.getElementById('aiExplanation');
     const aiText = document.getElementById('aiExplanationText');
     if (!aiBox || !aiText) return;
+
+    // Nothing recognised: there is nothing to explain (and it must not say "healthy").
+    // No AI backend on the server: don't show a box that can only say "unavailable".
+    if (totalDetections(APP.lastDetectionData) === 0 || APP.aiHelper === 'not_configured') {
+        aiBox.classList.add('hidden');
+        return;
+    }
 
     // Show box with loading state
     aiBox.classList.remove('hidden');
@@ -397,7 +487,8 @@ async function fetchEnhancedDiagnosis() {
         if (res.ok) {
             const result = await res.json();
             if (result.explanation) {
-                aiText.textContent = result.explanation;
+                // LLMs answer in Markdown; formatChatText escapes HTML first, then formats.
+                aiText.innerHTML = formatChatText(result.explanation);
                 // Auto-speak explanation if enabled
                 if (APP.autoSpeak) {
                     setTimeout(() => speakText(result.explanation), 1000);
@@ -416,17 +507,29 @@ async function fetchEnhancedDiagnosis() {
 // ============================================
 // RESULT RENDERING
 // ============================================
+
+// The model has an explicit "<Crop> — Healthy" class for every crop, so a healthy
+// leaf comes back as a detection. Zero detections means it did not recognise a
+// leaf at all (wrong crop, blurry, too far, not a plant) — never report that as healthy.
+function totalDetections(data) {
+    return data.total_detections ?? data.count ?? data.detections?.length ?? 0;
+}
+
+const NO_LEAF_HTML = `
+    <div class="status-banner warning">🤔 I couldn't find a leaf I recognise in this photo.</div>
+    <p style="color:var(--text-muted);font-size:.85rem;margin-top:12px;">
+        Try again with <strong>one leaf filling most of the picture</strong>, in good light and in focus.
+        I know 14 crops: apple, blueberry, cherry, corn, grape, orange, peach, pepper, potato,
+        raspberry, soybean, squash, strawberry and tomato.
+    </p>
+`;
+
 function renderDetectionResults(data) {
     const area = document.getElementById('resultsArea');
     if (!area) return;
 
     if (!data.detections || data.detections.length === 0) {
-        area.innerHTML = `
-            <div class="status-banner healthy">✅ No diseases detected — your plant looks healthy! 🌿</div>
-            <div style="font-size:.82rem;color:var(--text-muted);margin-top:8px;">
-                Checked in ${data.processing_time_ms?.toFixed(0) || '?'}ms
-            </div>
-        `;
+        area.innerHTML = NO_LEAF_HTML;
         return;
     }
 
@@ -451,6 +554,11 @@ function renderDetectionResults(data) {
 function renderBatchResults(data) {
     const area = document.getElementById('resultsArea');
     if (!area) return;
+
+    if (totalDetections(data) === 0) {
+        area.innerHTML = NO_LEAF_HTML;
+        return;
+    }
 
     let html = '';
 
@@ -654,6 +762,7 @@ function formatChatText(text) {
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
+        .replace(/^#{1,6}\s*(.+)$/gm, '<strong>$1</strong>')   // "### Do this now" headings
         .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
         .replace(/\*(.+?)\*/g, '<em>$1</em>')
         .replace(/\n/g, '<br>');
@@ -814,7 +923,7 @@ function saveToHistory(data, file) {
         detections: data.total_detections ?? data.count ?? 0,
         diseases: data.diseases_found ?? 0,
         healthy: data.healthy_found ?? 0,
-        status: data.overall_status || (data.detections?.length === 0 ? '✅ Healthy' : '🔍 Scanned'),
+        status: totalDetections(data) === 0 ? '🤔 No leaf recognised' : (data.overall_status || '🔍 Scanned'),
         summary: buildHistorySummary(data),
     };
 
@@ -1479,7 +1588,7 @@ function initSettings() {
     // Save API URL
     if (saveBtn) {
         saveBtn.addEventListener('click', async () => {
-            const url = apiInput?.value.replace(/\/+$/, '') || 'http://localhost:8000';
+            const url = apiInput?.value.trim().replace(/\/+$/, '') || defaultApiBase();
             APP.apiBase = url;
             localStorage.setItem('agrivision_api_url', url);
 
@@ -1551,13 +1660,13 @@ function initSettings() {
                 updateScanCountStat();
                 renderHistory();
                 showToast('🗑️ All data cleared.');
-                if (apiInput) apiInput.value = 'http://localhost:8000';
-                if (confSlider) confSlider.value = 25;
-                if (confValue) confValue.textContent = '25%';
+                if (apiInput) apiInput.value = defaultApiBase();
+                if (confSlider) confSlider.value = DEFAULT_CONFIDENCE;
+                if (confValue) confValue.textContent = `${DEFAULT_CONFIDENCE}%`;
                 if (langSelect) langSelect.value = 'en';
                 if (autoSpeakToggle) autoSpeakToggle.checked = false;
-                APP.apiBase = 'http://localhost:8000';
-                APP.confidence = 25;
+                APP.apiBase = defaultApiBase();
+                APP.confidence = DEFAULT_CONFIDENCE;
                 APP.language = 'en';
                 APP.autoSpeak = false;
             }

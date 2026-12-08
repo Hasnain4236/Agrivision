@@ -3,24 +3,41 @@ AgriVision - API Routes
 ========================
 All endpoint handlers for the FastAPI application.
 """
+import asyncio
 import io
-import time
+import os
 import sys
+import time
 from pathlib import Path as FilePath
-from typing import Optional
-from fastapi import APIRouter, UploadFile, File, HTTPException, Query, Path
+
+from fastapi import APIRouter, File, HTTPException, Path, Query, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from loguru import logger
 
 sys.path.append(str(FilePath(__file__).parent.parent))
 from api.schemas import (
-    DetectionResponse, SoilResponse, SoilQueryRequest,
-    RecommendationRequest, RecommendationResponse,
-    BatchRecommendationResponse, HealthCheckResponse, ErrorResponse,
-    ChatRequest, ChatResponse, EnhancedDiagnosisRequest, EnhancedDiagnosisResponse,
+    BatchRecommendationResponse,
+    ChatRequest,
+    ChatResponse,
+    DetectionResponse,
+    EnhancedDiagnosisRequest,
+    EnhancedDiagnosisResponse,
+    ErrorResponse,
+    HealthCheckResponse,
+    RecommendationRequest,
+    RecommendationResponse,
+    SoilQueryRequest,
+    SoilResponse,
 )
 from utils.config import (
-    MODELS_DIR, CONFIDENCE_THRESHOLD, IOU_THRESHOLD,
-    DISEASE_CLASSES, MAX_UPLOAD_SIZE, API_VERSION
+    API_VERSION,
+    CONFIDENCE_THRESHOLD,
+    DISEASE_CLASSES,
+    IOU_THRESHOLD,
+    MAX_UPLOAD_SIZE,
+    MODELS_DIR,
+    TRAINED_MODEL_PATH,
+    TRAINED_ONNX_PATH,
 )
 from utils.helpers import format_detection_result
 
@@ -35,10 +52,29 @@ _geo_engine = None
 _rec_engine = None
 
 
+def _ultralytics_available() -> bool:
+    try:
+        import ultralytics  # noqa: F401 - heavy, but it is used right after when present
+    except ImportError:
+        return False
+    return True
+
+
 def get_yolo_model():
-    """Lazy-load YOLO model."""
+    """Lazy-load the disease model.
+
+    With Ultralytics/PyTorch installed (local dev, Docker) the .pt weights are used.
+    Without them (serverless hosts such as Vercel) the ONNX export runs on onnxruntime.
+    Set AGRIVISION_BACKEND=onnx to force the ONNX path.
+    """
     global _yolo_model
     if _yolo_model is None:
+        force_onnx = os.getenv("AGRIVISION_BACKEND", "").lower() == "onnx"
+        if (force_onnx or not _ultralytics_available()) and TRAINED_ONNX_PATH.exists():
+            from api.onnx_detector import OnnxYolo
+            _yolo_model = OnnxYolo(TRAINED_ONNX_PATH)
+            logger.info(f"✅ Loaded ONNX model (onnxruntime): {TRAINED_ONNX_PATH}")
+            return _yolo_model
         try:
             from ultralytics import YOLO
             # Try to load the best trained model, fallback to base model
@@ -47,6 +83,7 @@ def get_yolo_model():
                 MODELS_DIR / "runs" / "agri_field_master" / "weights" / "best.pt",
                 MODELS_DIR / "runs" / "agri_vision_v1" / "weights" / "best.pt",
                 MODELS_DIR / "best.pt",
+                TRAINED_MODEL_PATH,
             ]
             loaded = False
             for best_path in best_paths:
@@ -57,11 +94,34 @@ def get_yolo_model():
                     break
             if not loaded:
                 _yolo_model = YOLO("yolo11n.pt")
-                logger.warning("⚠️ Using base YOLOv11n model (not trained on agricultural data)")
+                logger.error(
+                    "⚠️ No trained disease model found — using base YOLOv11n (COCO classes). "
+                    "Disease results will be WRONG. Set AGRIVISION_MODEL_PATH to best.pt."
+                )
         except Exception as e:
             logger.error(f"❌ Failed to load YOLO model: {e}")
             raise
     return _yolo_model
+
+
+# Soil data only refines the advice. SoilGrids often takes 7-15 s (or errors), so a scan
+# waits at most this long; the lookup keeps running in the background and is cached
+# (per ~100 m) for the next scan from the same field.
+SOIL_ADVICE_WAIT_SECONDS = 6
+
+
+async def _soil_for_advice(lat: float, lon: float) -> dict | None:
+    """Soil data for recommendations, or None if unavailable within SOIL_ADVICE_WAIT_SECONDS."""
+    try:
+        engine = get_geo_engine()
+        # asyncio.to_thread (not run_in_threadpool) so the timeout can abandon the wait.
+        return await asyncio.wait_for(asyncio.to_thread(engine.get_soil_data, lat, lon),
+                                      timeout=SOIL_ADVICE_WAIT_SECONDS)
+    except TimeoutError:
+        logger.info(f"⏱️ Soil data for ({lat}, {lon}) not ready in {SOIL_ADVICE_WAIT_SECONDS}s; advising without it")
+    except Exception:
+        logger.warning("Could not fetch soil data for recommendation enrichment")
+    return None
 
 
 def get_geo_engine():
@@ -104,46 +164,10 @@ async def detect_disease(
     Returns bounding boxes, disease names, and confidence scores.
     """
     start_time = time.time()
-    
-    # Validate file type
-    if not image.content_type or not image.content_type.startswith("image/"):
-        raise HTTPException(status_code=400, detail="File must be an image (JPEG, PNG, etc.)")
-    
-    # Read image
-    contents = await image.read()
-    if len(contents) > MAX_UPLOAD_SIZE:
-        raise HTTPException(status_code=400, detail=f"Image too large. Max size: {MAX_UPLOAD_SIZE // (1024*1024)}MB")
-    
-    try:
-        from PIL import Image
-        img = Image.open(io.BytesIO(contents))
-        img_width, img_height = img.size
-    except Exception:
-        raise HTTPException(status_code=400, detail="Could not process image. Ensure it's a valid image file.")
-    
-    # Run detection
-    try:
-        model = get_yolo_model()
-        results = model(img, conf=confidence, iou=IOU_THRESHOLD)
-    except Exception as e:
-        logger.error(f"Detection error: {e}")
-        raise HTTPException(status_code=500, detail="Model inference failed")
-    
-    # Parse results
-    detections = []
-    for result in results:
-        boxes = result.boxes
-        for box in boxes:
-            cls_id = int(box.cls[0])
-            conf = float(box.conf[0])
-            xyxy = box.xyxy[0].tolist()
-            
-            cls_name = DISEASE_CLASSES[cls_id] if cls_id < len(DISEASE_CLASSES) else f"unknown_class_{cls_id}"
-            det = format_detection_result(cls_name, conf, xyxy)
-            detections.append(det)
-    
+    (img_width, img_height), raw = await _run_detection(image, confidence)
+    detections = [format_detection_result(d['class_name'], d['confidence'], d['bbox']) for d in raw]
     processing_time = (time.time() - start_time) * 1000
-    
+
     return DetectionResponse(
         success=True,
         image_size={"width": img_width, "height": img_height},
@@ -151,6 +175,50 @@ async def detect_disease(
         count=len(detections),
         processing_time_ms=round(processing_time, 1)
     )
+
+
+async def _run_detection(image: UploadFile, confidence: float) -> tuple[tuple[int, int], list[dict]]:
+    """Validate an uploaded image, run the model once, and return its raw detections.
+
+    Returns ((width, height), [{'class_name', 'confidence', 'bbox'}, ...]).
+    Raises HTTPException 400 for bad input and 500 if inference fails.
+    """
+    if not image.content_type or not image.content_type.startswith("image/"):
+        raise HTTPException(status_code=400, detail="File must be an image (JPEG, PNG, etc.)")
+
+    await image.seek(0)
+    contents = await image.read()
+    if len(contents) > MAX_UPLOAD_SIZE:
+        raise HTTPException(status_code=400, detail=f"Image too large. Max size: {MAX_UPLOAD_SIZE // (1024*1024)}MB")
+
+    try:
+        from PIL import Image, ImageOps
+        img = Image.open(io.BytesIO(contents))
+        # Phone cameras store portrait shots sideways plus an EXIF rotation tag;
+        # apply it so the model sees the leaf the way the farmer took it.
+        img = ImageOps.exif_transpose(img).convert("RGB")
+    except Exception:
+        raise HTTPException(status_code=400, detail="Could not process image. Ensure it's a valid image file.")
+
+    try:
+        model = get_yolo_model()
+        # Inference is CPU-bound: run it off the event loop so other requests stay responsive.
+        results = await run_in_threadpool(model, img, conf=confidence, iou=IOU_THRESHOLD)
+    except Exception as e:
+        logger.error(f"Detection error: {e}")
+        raise HTTPException(status_code=500, detail="Model inference failed")
+
+    detections = []
+    for result in results:
+        for box in result.boxes:
+            cls_id = int(box.cls[0])
+            cls_name = DISEASE_CLASSES[cls_id] if cls_id < len(DISEASE_CLASSES) else f"unknown_class_{cls_id}"
+            detections.append({
+                'class_name': cls_name,
+                'confidence': float(box.conf[0]),
+                'bbox': box.xyxy[0].tolist(),
+            })
+    return img.size, detections
 
 
 # ============================================
@@ -170,7 +238,7 @@ async def get_soil_data(
     """
     try:
         engine = get_geo_engine()
-        data = engine.get_soil_data(lat, lon)
+        data = await run_in_threadpool(engine.get_soil_data, lat, lon)
 
         # Sanitize for Pydantic: ensure health_score is None or has all fields
         classification = data.get('classification', {})
@@ -212,11 +280,7 @@ async def get_recommendation(request: RecommendationRequest):
         # Get soil data if coordinates provided
         soil_data = None
         if request.latitude is not None and request.longitude is not None:
-            try:
-                geo_engine = get_geo_engine()
-                soil_data = geo_engine.get_soil_data(request.latitude, request.longitude)
-            except Exception:
-                logger.warning("Could not fetch soil data for recommendation enrichment")
+            soil_data = await _soil_for_advice(request.latitude, request.longitude)
         
         recommendation = rec_engine.get_recommendation(
             request.disease_name,
@@ -236,8 +300,8 @@ async def get_recommendation(request: RecommendationRequest):
 @router.post("/detect-and-recommend", response_model=BatchRecommendationResponse)
 async def detect_and_recommend(
     image: UploadFile = File(...),
-    latitude: Optional[float] = Query(None, ge=-90, le=90),
-    longitude: Optional[float] = Query(None, ge=-180, le=180),
+    latitude: float | None = Query(None, ge=-90, le=90),
+    longitude: float | None = Query(None, ge=-180, le=180),
     confidence: float = Query(default=CONFIDENCE_THRESHOLD, ge=0.1, le=1.0),
 ):
     """
@@ -245,40 +309,14 @@ async def detect_and_recommend(
     
     Upload an image and optionally provide GPS coordinates for soil-aware advice.
     """
-    # First, run detection — reset file position since detect_disease reads it
-    await image.seek(0)
-    det_response = await detect_disease(image, confidence)
-    
-    # Re-run model to get raw class IDs for treatment lookup
-    # (detection response has parsed crop/condition but we need original class names)
-    await image.seek(0)
-    contents = await image.read()
-    from PIL import Image as PILImage
-    img = PILImage.open(io.BytesIO(contents))
-    model = get_yolo_model()
-    raw_results = model(img, conf=confidence, iou=IOU_THRESHOLD)
-    
-    # Build detections with original class names
-    detections = []
-    for result in raw_results:
-        boxes = result.boxes
-        for box in boxes:
-            cls_id = int(box.cls[0])
-            conf = float(box.conf[0])
-            cls_name = DISEASE_CLASSES[cls_id] if cls_id < len(DISEASE_CLASSES) else f"unknown_class_{cls_id}"
-            detections.append({
-                'class_name': cls_name,
-                'confidence': conf,
-            })
-    
+    # Single inference pass; the raw class names drive the treatment lookup.
+    _, raw = await _run_detection(image, confidence)
+    detections = [{'class_name': d['class_name'], 'confidence': d['confidence']} for d in raw]
+
     # Get soil data if coordinates provided
     soil_data = None
     if latitude is not None and longitude is not None:
-        try:
-            geo_engine = get_geo_engine()
-            soil_data = geo_engine.get_soil_data(latitude, longitude)
-        except Exception:
-            pass
+        soil_data = await _soil_for_advice(latitude, longitude)
     
     # Get batch recommendations
     rec_engine = get_rec_engine()
@@ -297,7 +335,9 @@ async def detect_and_recommend(
 async def health_check():
     """❤️ Check system health and service status."""
     model_loaded = _yolo_model is not None
-    
+    from api.llm_service import llm_status
+    ai_helper = await run_in_threadpool(llm_status)
+
     return HealthCheckResponse(
         status="healthy",
         version="2.0.0",
@@ -306,6 +346,8 @@ async def health_check():
             "vision_engine": "ready" if model_loaded else "not_loaded",
             "geo_engine": "ready" if _geo_engine is not None else "not_loaded",
             "recommendation_engine": "ready" if _rec_engine is not None else "not_loaded",
+            # 'openrouter', 'ollama' or 'not_configured' — the web app hides AI features when not configured
+            "ai_helper": ai_helper,
         }
     )
 
